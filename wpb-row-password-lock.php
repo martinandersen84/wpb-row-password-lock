@@ -3,7 +3,7 @@
  * Plugin Name: WPBakery Row Password Lock
  * Description: Protect WPBakery rows by password or user roles. Features: multiple passwords, insensitive mode, session duration, custom HTML title/text, styling classes, alignment.
  * Author: Martin Andersen
- * Version: 0.6.14
+ * Version: 0.6.15
  * Requires at least: 5.6
  * Requires PHP: 7.2
  * Text Domain: ideaa-row-lock
@@ -11,6 +11,16 @@
  */
 
 if (!defined('ABSPATH')) { exit; }
+
+// Auto-update from GitHub
+require_once __DIR__ . '/vendor/plugin-update-checker/plugin-update-checker.php';
+use YahnisElsts\PluginUpdateChecker\v5\PucFactory;
+
+PucFactory::buildUpdateChecker(
+    'https://github.com/ideaalab/wpb-row-password-lock/',
+    __FILE__,
+    'wpb-row-password-lock'
+);
 
 if (!class_exists('IDEAA_WPB_Row_Password_Lock_Simple')) :
 
@@ -450,7 +460,8 @@ class IDEAA_WPB_Row_Password_Lock_Simple {
   }
 
   private function get_title_and_text($attr, $mode) {
-    $heading = in_array(($attr['ideaa_lock_title_level'] ?? 'h3'), ['h1','h2','h3','h4','h5','h6'], true) ? $attr['ideaa_lock_title_level'] : 'h3';
+    $level   = $attr['ideaa_lock_title_level'] ?? 'h3';
+    $heading = in_array($level, ['h1','h2','h3','h4','h5','h6'], true) ? $level : 'h3';
 
     // Title is plain text (ideaa_lock_title), text is HTML (ideaa_lock_text_html as base64)
     $raw_title = trim((string)($attr['ideaa_lock_title'] ?? ''));

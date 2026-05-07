@@ -16,7 +16,6 @@ nbproject/
 .settings/
 
 # PHP / Composer
-vendor/
 composer.lock
 
 # Node (in case of future build tooling)
