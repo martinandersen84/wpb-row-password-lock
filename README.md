@@ -5,7 +5,7 @@ Protect WPBakery / Uncode rows by password or by user role, directly from the ro
 - **Plugin name:** WPBakery Row Password Lock
 - **Slug:** `wpb-row-password-lock`
 - **Version:** 0.6.14
-- **Author:** Martin Andersen
+- **Author:** IDEAA Lab
 - **Requires WordPress:** 5.6+
 - **Requires PHP:** 7.2+
 - **Text domain:** `ideaa-row-lock`
