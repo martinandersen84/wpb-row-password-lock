@@ -4,7 +4,7 @@ Protect WPBakery / Uncode rows by password or by user role, directly from the ro
 
 - **Plugin name:** WPBakery Row Password Lock
 - **Slug:** `wpb-row-password-lock`
-- **Version:** 0.6.14
+- **Version:** 0.6.16
 - **Author:** IDEAA Lab
 - **Requires WordPress:** 5.6+
 - **Requires PHP:** 7.2+
@@ -78,8 +78,16 @@ Translations use the text domain `ideaa-row-lock`.
 
 ## Changelog
 
+### 0.6.16
+- Security: the attempt limit uses `REMOTE_ADDR`, and `CF-Connecting-IP` only when the request comes from a Cloudflare address (list in `CLOUDFLARE_RANGES`, filterable with `ideaa_row_lock_cloudflare_ranges`). `X-Forwarded-For` is no longer used.
+- Pages with a locked row (password or roles) disable caching at `template_redirect`, before any output: `nocache_headers()`, `DONOTCACHEPAGE` and LiteSpeed's no-cache action. Roles mode now disables caching too.
+- With an explicit `ideaa_lock_id`, changing the row's passwords invalidates the sessions already unlocked.
+- Updates now come from `github.com/martinandersen84/wpb-row-password-lock`.
+
+### 0.6.15
+- GitHub auto-update, release workflow and fix for the title-level PHP warning.
+
 ### 0.6.14
-- Current release.
 - Stable Protection tab for `vc_row` / `vc_row_inner` with WPBakery dependency cascading.
 - Password and Roles modes with separate option groups.
 - Hide / Show behavior for unauthorized users in Roles mode.

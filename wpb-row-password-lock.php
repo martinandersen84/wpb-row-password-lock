@@ -3,7 +3,7 @@
  * Plugin Name: WPBakery Row Password Lock
  * Description: Protect WPBakery rows by password or user roles. Features: multiple passwords, insensitive mode, session duration, custom HTML title/text, styling classes, alignment.
  * Author: IDEAA Lab
- * Version: 0.6.15
+ * Version: 0.6.16
  * Requires at least: 5.6
  * Requires PHP: 7.2
  * Text Domain: ideaa-row-lock
@@ -17,7 +17,7 @@ require_once __DIR__ . '/vendor/plugin-update-checker/plugin-update-checker.php'
 use YahnisElsts\PluginUpdateChecker\v5\PucFactory;
 
 PucFactory::buildUpdateChecker(
-    'https://github.com/ideaalab/wpb-row-password-lock/',
+    'https://github.com/martinandersen84/wpb-row-password-lock/',
     __FILE__,
     'wpb-row-password-lock'
 );
@@ -27,12 +27,27 @@ if (!class_exists('IDEAA_WPB_Row_Password_Lock_Simple')) :
 class IDEAA_WPB_Row_Password_Lock_Simple {
   const COOKIE_PREFIX = 'ideaa_row_unlock_';
 
+  /**
+   * Cloudflare's published ranges (https://www.cloudflare.com/ips/, December 2026).
+   * CF-Connecting-IP is only trusted when REMOTE_ADDR is one of them.
+   * Filterable with 'ideaa_row_lock_cloudflare_ranges'.
+   */
+  const CLOUDFLARE_RANGES = [
+    '173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22',
+    '141.101.64.0/18', '108.162.192.0/18', '190.93.240.0/20', '188.114.96.0/20',
+    '197.234.240.0/22', '198.41.128.0/17', '162.158.0.0/15', '104.16.0.0/13',
+    '104.24.0.0/14', '172.64.0.0/13', '131.0.72.0/22',
+    '2400:cb00::/32', '2606:4700::/32', '2803:f800::/32', '2405:b500::/32',
+    '2405:8100::/32', '2a06:98c0::/29', '2c0f:f248::/32',
+  ];
+
   public function __construct() {
     add_action('plugins_loaded',       [$this, 'load_textdomain']);
     add_action('vc_after_init',        [$this, 'add_vc_params']);
     add_action('wp_head',              [$this, 'inline_css']);
     add_action('template_redirect',    [$this, 'handle_lock_reset']);
     add_action('template_redirect',    [$this, 'handle_unlock_post']);
+    add_action('template_redirect',    [$this, 'maybe_disable_cache']);
     add_filter('pre_do_shortcode_tag', [$this, 'maybe_lock_row_pre'], 10, 4);
     add_filter('do_shortcode_tag',     [$this, 'maybe_lock_row_post'], 10, 4);
   }
@@ -297,12 +312,58 @@ class IDEAA_WPB_Row_Password_Lock_Simple {
     return $invert ? !$has_role : $has_role;
   }
 
+  /**
+   * Client IP for the attempt limit: REMOTE_ADDR, or CF-Connecting-IP only when
+   * REMOTE_ADDR is a Cloudflare address (any client can send that header, so it
+   * is ignored otherwise). If the web server already rewrote REMOTE_ADDR to the
+   * client IP (e.g. LiteSpeed), that value is used as is. X-Forwarded-For is
+   * never used.
+   */
+  private function client_ip() {
+    $remote = trim((string)($_SERVER['REMOTE_ADDR'] ?? ''));
+    if (filter_var($remote, FILTER_VALIDATE_IP) === false) return '0.0.0.0';
+
+    $cf_ip = trim((string)($_SERVER['HTTP_CF_CONNECTING_IP'] ?? ''));
+    if ($cf_ip !== '' && filter_var($cf_ip, FILTER_VALIDATE_IP) !== false) {
+      $ranges = (array) apply_filters('ideaa_row_lock_cloudflare_ranges', self::CLOUDFLARE_RANGES);
+      foreach ($ranges as $cidr) {
+        if ($this->ip_in_cidr($remote, (string)$cidr)) return $cf_ip;
+      }
+    }
+    return $remote;
+  }
+
+  /**
+   * IPv4/IPv6 CIDR match ("1.2.3.0/24", "2400:cb00::/32"; no prefix = exact IP).
+   * IPv4-mapped IPv6 addresses (::ffff:1.2.3.4) are compared as IPv4.
+   */
+  private function ip_in_cidr($ip, $cidr) {
+    $parts  = explode('/', trim($cidr), 2);
+    $ip_bin  = @inet_pton($ip);
+    $net_bin = @inet_pton($parts[0]);
+    if ($ip_bin === false || $net_bin === false) return false;
+
+    $mapped = str_repeat("\0", 10) . "\xff\xff";
+    if (strlen($ip_bin) === 16 && strncmp($ip_bin, $mapped, 12) === 0) $ip_bin = substr($ip_bin, 12);
+    if (strlen($ip_bin) !== strlen($net_bin)) return false;
+
+    $max  = strlen($net_bin) * 8;
+    $bits = (isset($parts[1]) && $parts[1] !== '') ? $parts[1] : (string)$max;
+    if (!preg_match('/^\d{1,3}$/', $bits) || (int)$bits > $max) return false;
+    $bits = (int)$bits;
+
+    $bytes = intdiv($bits, 8);
+    if ($bytes > 0 && substr($ip_bin, 0, $bytes) !== substr($net_bin, 0, $bytes)) return false;
+    $rest = $bits % 8;
+    if ($rest > 0) {
+      $mask = (0xFF << (8 - $rest)) & 0xFF;
+      if ((ord($ip_bin[$bytes]) & $mask) !== (ord($net_bin[$bytes]) & $mask)) return false;
+    }
+    return true;
+  }
+
   private function rate_limit_key($post_id, $lock_id) {
-    // Busca primero la IP real de Cloudflare, luego proxies generales, y finalmente el servidor
-    $ip = $_SERVER['HTTP_CF_CONNECTING_IP'] ?? $_SERVER['HTTP_X_FORWARDED_FOR'] ?? $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
-    // Si hay varias IPs (ej. proxy), tomamos solo la primera
-    $ip = explode(',', $ip)[0];
-    return 'ideaa_rl_'.$post_id.'_'.$lock_id.'_'.md5(trim($ip));
+    return 'ideaa_rl_'.$post_id.'_'.$lock_id.'_'.md5($this->client_ip());
   }
   private function check_rate_limit($post_id, $lock_id) {
     $val = get_transient($this->rate_limit_key($post_id, $lock_id));
@@ -316,9 +377,24 @@ class IDEAA_WPB_Row_Password_Lock_Simple {
   }
   private function reset_rate_limit($post_id, $lock_id) { delete_transient($this->rate_limit_key($post_id, $lock_id)); }
 
-  private function mk_token_name($post_id, $lock_id) { return self::COOKIE_PREFIX . $post_id . '_' . $lock_id; }
-  private function store_token($post_id, $lock_id, $token, $ttl) { set_transient('ideaa_tok_'.$post_id.'_'.$lock_id.'_'.$token, 1, $ttl); }
-  private function has_token($post_id, $lock_id, $token) { return (bool) get_transient('ideaa_tok_'.$post_id.'_'.$lock_id.'_'.$token); }
+  /**
+   * Key of the unlock token (cookie name and transient). A derived lock id
+   * already changes with the passwords; an explicit ideaa_lock_id does not, so
+   * a short keyed hash of the row's passwords is appended: changing them
+   * invalidates the sessions already unlocked.
+   */
+  private function token_key($post_id, $lock_id, $attr) {
+    $key = $post_id . '_' . $lock_id;
+    if (trim((string)($attr['ideaa_lock_id'] ?? '')) !== '') {
+      $passwords = implode("\n", $this->parse_passwords($attr['ideaa_lock_password'] ?? ''));
+      $key .= '_' . substr(wp_hash('ideaa_row_lock|' . $passwords), 0, 10);
+    }
+    return $key;
+  }
+  private function mk_token_name($post_id, $lock_id, $attr) { return self::COOKIE_PREFIX . $this->token_key($post_id, $lock_id, $attr); }
+  private function token_transient($post_id, $lock_id, $attr, $token) { return 'ideaa_tok_' . $this->token_key($post_id, $lock_id, $attr) . '_' . $token; }
+  private function store_token($post_id, $lock_id, $attr, $token, $ttl) { set_transient($this->token_transient($post_id, $lock_id, $attr, $token), 1, $ttl); }
+  private function has_token($post_id, $lock_id, $attr, $token) { return (bool) get_transient($this->token_transient($post_id, $lock_id, $attr, $token)); }
 
   private function get_duration_ttl($attr) {
     $m = intval($attr['ideaa_lock_duration'] ?? 43200);
@@ -368,10 +444,10 @@ class IDEAA_WPB_Row_Password_Lock_Simple {
         $lock_id = trim((string)($attrs['ideaa_lock_id'] ?? ''));
         if ($lock_id === '') $lock_id = $this->derive_lock_id($post_id, $attrs);
 
-        $name = $this->mk_token_name($post_id, $lock_id);
+        $name = $this->mk_token_name($post_id, $lock_id, $attrs);
         $old_token = sanitize_text_field($_COOKIE[$name] ?? '');
         if ($old_token !== '') {
-          delete_transient('ideaa_tok_' . $post_id . '_' . $lock_id . '_' . $old_token);
+          delete_transient($this->token_transient($post_id, $lock_id, $attrs, $old_token));
         }
         $cookie_args = ['expires' => time() - 3600, 'path' => '/', 'secure' => is_ssl(), 'httponly' => true, 'samesite' => 'Lax'];
         if (PHP_VERSION_ID >= 70300) {
@@ -447,8 +523,8 @@ class IDEAA_WPB_Row_Password_Lock_Simple {
     $this->reset_rate_limit($post_id, $lock_id);
     $ttl   = $this->get_duration_ttl($attrs_found);
     $token = wp_generate_password(32, false, false);
-    $name  = $this->mk_token_name($post_id, $lock_id);
-    $this->store_token($post_id, $lock_id, $token, $ttl);
+    $name  = $this->mk_token_name($post_id, $lock_id, $attrs_found);
+    $this->store_token($post_id, $lock_id, $attrs_found, $token, $ttl);
     $cookie_args = ['expires' => time() + $ttl, 'path' => '/', 'secure' => is_ssl(), 'httponly' => true, 'samesite' => 'Lax'];
     if (PHP_VERSION_ID >= 70300) {
       setcookie($name, $token, $cookie_args);
@@ -541,16 +617,18 @@ class IDEAA_WPB_Row_Password_Lock_Simple {
     return ob_get_clean();
   }
 
-  private function is_unlocked($post_id, $lock_id) {
-    $name = $this->mk_token_name($post_id, $lock_id);
+  private function is_unlocked($post_id, $lock_id, $attr) {
+    $name = $this->mk_token_name($post_id, $lock_id, $attr);
     $tok = sanitize_text_field($_COOKIE[$name] ?? '');
-    return ($tok !== '') && $this->has_token($post_id, $lock_id, $tok);
+    return ($tok !== '') && $this->has_token($post_id, $lock_id, $attr, $tok);
   }
 
   /**
-   * Prevent caching for pages with password-locked content.
+   * Prevent caching for pages with locked content (password or roles).
    * Integrates with LiteSpeed Cache, WP Super Cache, W3TC, and sends
    * standard Cache-Control headers so Cloudflare and proxies don't cache.
+   * Called at template_redirect (before any output) for the queried post, and
+   * again while rendering a locked row as a fallback for rows shown elsewhere.
    */
   private function set_no_cache_headers() {
     static $done = false;
@@ -569,9 +647,35 @@ class IDEAA_WPB_Row_Password_Lock_Simple {
 
     // Standard HTTP headers (also tells Cloudflare not to cache)
     if (!headers_sent()) {
-      header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+      nocache_headers(); // Cache-Control: no-cache, must-revalidate, max-age=0, no-store, private
       header('Pragma: no-cache');
     }
+  }
+
+  /**
+   * template_redirect: if the queried post has a row with the lock enabled,
+   * disable caching before anything is printed.
+   */
+  public function maybe_disable_cache() {
+    if (!is_singular()) return;
+    $post = get_queried_object();
+    if (!$post || !isset($post->post_content)) return;
+    if ($this->content_has_lock($post->post_content)) $this->set_no_cache_headers();
+  }
+
+  private function content_has_lock($content) {
+    $content = (string)$content;
+    if (strpos($content, 'ideaa_lock_enable') === false) return false;
+
+    $tags = apply_filters('ideaa_row_lock_tags', ['vc_row','vc_row_inner','uncode_vc_row','uncode_vc_row_inner']);
+    foreach ($tags as $tag) {
+      if (!preg_match_all('/\[' . preg_quote($tag, '/') . '([^\]]*)\]/', $content, $matches, PREG_SET_ORDER)) continue;
+      foreach ($matches as $match) {
+        $attrs = shortcode_parse_atts($match[1]);
+        if (is_array($attrs) && ($attrs['ideaa_lock_enable'] ?? '') === 'yes') return true;
+      }
+    }
+    return false;
   }
 
   private function maybe_block_row($attr) {
@@ -587,13 +691,15 @@ class IDEAA_WPB_Row_Password_Lock_Simple {
     if ($lock_id === '') $lock_id = $this->derive_lock_id($post_id, $attr);
 
     if ($mode === 'roles') {
+      // the output depends on the visitor's role either way
+      $this->set_no_cache_headers();
       if ($this->user_has_access($attr)) return ['blocked' => false, 'html' => ''];
       $behavior = $attr['ideaa_lock_roles_behavior'] ?? 'show';
       if ($behavior === 'hide') return ['blocked' => true, 'html' => ''];
       return ['blocked' => true, 'html' => $this->lock_form_html($post_id, $lock_id, $attr, 'roles')];
     }
 
-    if ($this->is_unlocked($post_id, $lock_id)) {
+    if ($this->is_unlocked($post_id, $lock_id, $attr)) {
       $this->set_no_cache_headers();
       return ['blocked' => false, 'html' => ''];
     }
