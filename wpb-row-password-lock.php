@@ -286,8 +286,12 @@ class IDEAA_WPB_Row_Password_Lock_Simple {
   }
 
   private function derive_lock_id($post_id, $attr) {
+    // The lock id is printed in the public form. A plain md5 of the seed let
+    // anyone test password guesses offline against it, skipping the rate
+    // limit; keying it with the site's salt closes that. Changing it once
+    // (0.6.16) asks visitors who had unlocked a row for the password again.
     $seed = $post_id . '|' . ($attr['ideaa_lock_password'] ?? '') . '|' . ($attr['el_id'] ?? '');
-    return substr(md5($seed), 0, 12);
+    return substr(hash_hmac('sha256', $seed, wp_salt('auth')), 0, 12);
   }
 
   private function parse_roles($attr) {
