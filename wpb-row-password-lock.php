@@ -2,8 +2,9 @@
 /**
  * Plugin Name: WPBakery Row Password Lock
  * Description: Protect WPBakery rows by password or user roles. Features: multiple passwords, insensitive mode, session duration, custom HTML title/text, styling classes, alignment.
- * Author: IDEAA Lab
- * Version: 0.6.16
+ * Author: Martin Andersen
+ * Author URI: https://martinandersen.es
+ * Version: 0.6.17
  * Requires at least: 5.6
  * Requires PHP: 7.2
  * Text Domain: ideaa-row-lock
